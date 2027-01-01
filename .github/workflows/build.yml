@@ -1,0 +1,50 @@
+name: Build NEX Browser IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          PROJECT=$(find . -name "*.xcodeproj" | head -n 1)
+          WORKSPACE=$(find . -name "*.xcworkspace" | head -n 1)
+
+          if [ -n "$WORKSPACE" ]; then
+            TYPE="-workspace"
+            PATH_PROJECT="$WORKSPACE"
+          elif [ -n "$PROJECT" ]; then
+            TYPE="-project"
+            PATH_PROJECT="$PROJECT"
+          else
+            echo "No Xcode project found"
+            exit 1
+          fi
+
+          SCHEME=$(xcodebuild -list -json $TYPE "$PATH_PROJECT" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('workspace',d.get('project',{}))['schemes'][0])")
+
+          xcodebuild $TYPE "$PATH_PROJECT" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Create IPA
+        run: |
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          test -n "$APP"
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -r NEX-Browser.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NEX-Browser-IPA
+          path: NEX-Browser.ipa
