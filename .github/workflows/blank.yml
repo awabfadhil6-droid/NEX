@@ -1,0 +1,70 @@
+name: Build NEX Browser IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build iOS app
+        run: |
+          set -euo pipefail
+
+          WORKSPACE=$(find . -maxdepth 3 -name "*.xcworkspace" ! -path "*/Pods/*" ! -path "*.xcodeproj/*" | head -n 1 || true)
+          PROJECT=$(find . -maxdepth 3 -name "*.xcodeproj" ! -path "*/Pods/*" | head -n 1 || true)
+
+          if [ -n "$WORKSPACE" ]; then
+            TYPE="-workspace"
+            PATH_PROJECT="$WORKSPACE"
+          elif [ -n "$PROJECT" ]; then
+            TYPE="-project"
+            PATH_PROJECT="$PROJECT"
+          else
+            echo "No Xcode project found"
+            exit 1
+          fi
+
+          SCHEME=$(xcodebuild -list -json $TYPE "$PATH_PROJECT" | python3 -c "import sys, json; d=json.load(sys.stdin); k='workspace' if 'workspace' in d else 'project'; schemes=d[k].get('schemes', []); print(schemes[0] if schemes else '')")
+          if [ -z "$SCHEME" ]; then
+            echo "No scheme found"
+            exit 1
+          fi
+
+          echo "Using $TYPE $PATH_PROJECT with scheme: $SCHEME"
+
+          xcodebuild $TYPE "$PATH_PROJECT" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Create IPA
+        run: |
+          set -euo pipefail
+
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1 || true)
+          if [ -z "$APP" ]; then
+            echo "No .app found in build/Build/Products/Release-iphoneos"
+            exit 1
+          fi
+
+          rm -rf Payload NEX.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -r -y NEX.ipa Payload
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEX-ipa
+          path: NEX.ipa
+          if-no-files-found: error
